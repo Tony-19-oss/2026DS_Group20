@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
@@ -28,6 +29,7 @@ public class Facade {
     private HTMLHandler htmlHandler;
     private KeywordMapper keywordMapper;
     private Tree strategyTree;
+    private final Map<String, List<Node>> searchCache = new ConcurrentHashMap<>();
 
     public Facade(HTMLHandler htmlHandler, KeywordMapper keywordMapper) {
         this.htmlHandler = htmlHandler;
@@ -48,6 +50,14 @@ public class Facade {
         }
 
         String query = rawQuery.trim();
+        String normalizedAfterDate = afterDate == null || afterDate.isBlank()
+                ? ""
+                : afterDate.trim();
+        String cacheKey = query.toLowerCase(Locale.ROOT) + "|" + normalizedAfterDate;
+        List<Node> cached = searchCache.get(cacheKey);
+        if (cached != null) {
+            return cached;
+        }
         List<Keyword> keywords = createWeightedKeywords(query);
         String expandedQuery = keywords.stream()
                 .map(Keyword::getName)
@@ -56,20 +66,23 @@ public class Facade {
 
         Node virtualRoot = new Node("Strategy search", "");
         strategyTree = new Tree(virtualRoot);
-        List<SearchResult> results = htmlHandler.search(expandedQuery, afterDate);
+        List<SearchResult> results = htmlHandler.search(expandedQuery, normalizedAfterDate);
         for (SearchResult result : results) {
             String pageHtml = retrieveHtml(result.url(), result.title(), result.content());
             if (pageHtml == null) {
                 continue;
             }
 
-            Node resultNode = createNode(result.title(), result.url(), pageHtml, keywords);
+            Node resultNode = createNode(
+                    result.title(), result.url(), pageHtml, keywords, normalizedAfterDate);
             virtualRoot.getChildren().add(resultNode);
-            addSubLinks(resultNode, pageHtml, keywords);
+            addSubLinks(resultNode, pageHtml, keywords, normalizedAfterDate);
         }
 
         virtualRoot.calculateSum();
-        return strategyTree.rank();
+        List<Node> ranked = strategyTree.rank();
+        searchCache.put(cacheKey, ranked);
+        return ranked;
     }
 
     private static synchronized void registerInstance(Facade facade) {
@@ -89,17 +102,30 @@ public class Facade {
         return new ArrayList<>(weightedKeywords.values());
     }
 
-    private Node createNode(String name, String url, String html, List<Keyword> keywords) {
+    private Node createNode(
+            String name,
+            String url,
+            String html,
+            List<Keyword> keywords,
+            String afterDate) {
         Node node = new Node(name, url);
         List<Keyword> nodeKeywords = keywords.stream()
                 .map(keyword -> new Keyword(keyword.getName(), keyword.getWeight(), 0, 0))
                 .toList();
         node.setKeywords(new ArrayList<>(nodeKeywords));
         htmlHandler.countKeywords(html, node.getKeywords());
+        HTMLHandler.PageScore pageScore = htmlHandler.analyzePageScore(html, afterDate);
+        node.setStrategyCategoryBonus(pageScore.strategyCategoryBonus());
+        node.setCommercialPenalty(pageScore.commercialPenalty());
+        node.setTimeMultiplier(pageScore.timeMultiplier());
         return node;
     }
 
-    private void addSubLinks(Node parent, String parentHtml, List<Keyword> keywords) {
+    private void addSubLinks(
+            Node parent,
+            String parentHtml,
+            List<Keyword> keywords,
+            String afterDate) {
         for (String childUrl : htmlHandler.getSubLinks(parentHtml, parent.getUrl())) {
             String childHtml = retrieveHtml(childUrl, null, null);
             if (childHtml == null) {
@@ -109,7 +135,8 @@ public class Facade {
             if (childTitle.isBlank()) {
                 childTitle = childUrl;
             }
-            parent.getChildren().add(createNode(childTitle, childUrl, childHtml, keywords));
+            parent.getChildren().add(
+                    createNode(childTitle, childUrl, childHtml, keywords, afterDate));
         }
     }
 

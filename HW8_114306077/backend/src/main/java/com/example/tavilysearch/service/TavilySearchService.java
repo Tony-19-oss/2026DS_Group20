@@ -20,6 +20,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
+import com.example.tavilysearch.util.ExactSeasonFilterUtil;
 
 @Service
 public class TavilySearchService {
@@ -78,12 +79,48 @@ public class TavilySearchService {
         }
     }
 
+    public List<SearchResult> search(String query, String afterDate) {
+        return search(appendSeasonFilters(query, afterDate));
+    }
+
     static String buildSearchQuery(String query) {
         Set<String> terms = new LinkedHashSet<>();
         terms.add("荒野亂鬥");
         terms.add("Brawl Stars");
         terms.addAll(getMappedTerms(query));
-        return String.join(" ", terms);
+        String baseQuery = String.join(" ", terms);
+        java.util.regex.Matcher afterMatcher = java.util.regex.Pattern
+                .compile("(?i)(^|\\s)after:\\d{4}-\\d{2}-\\d{2}(?=\\s|$)")
+                .matcher(query == null ? "" : query);
+        java.util.regex.Matcher beforeMatcher = java.util.regex.Pattern
+                .compile("(?i)(^|\\s)before:\\d{4}-\\d{2}-\\d{2}(?=\\s|$)")
+                .matcher(query == null ? "" : query);
+        StringBuilder seasonFilters = new StringBuilder();
+        if (afterMatcher.find()) {
+            seasonFilters.append(' ').append(afterMatcher.group().trim());
+        }
+        if (beforeMatcher.find()) {
+            seasonFilters.append(' ').append(beforeMatcher.group().trim());
+        }
+        return baseQuery + seasonFilters;
+    }
+
+    private static String appendSeasonFilters(String query, String afterDate) {
+        if (afterDate == null || afterDate.isBlank()) {
+            return query;
+        }
+        java.time.LocalDate startDate = java.time.LocalDate.parse(afterDate.trim());
+        StringBuilder filtered = new StringBuilder(query == null ? "" : query.trim());
+        if (!filtered.isEmpty()) {
+            filtered.append(' ');
+        }
+        filtered.append("after:").append(afterDate.trim());
+        java.time.LocalDate nextSeasonDate =
+                ExactSeasonFilterUtil.getNextSeasonDate(startDate);
+        if (nextSeasonDate != null) {
+            filtered.append(" before:").append(nextSeasonDate);
+        }
+        return filtered.toString();
     }
 
     static List<SearchResult> rankResults(String query, List<SearchResult> results) {

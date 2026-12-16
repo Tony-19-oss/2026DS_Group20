@@ -10,6 +10,9 @@ public class Node {
     private String name;
     private String url;
     private double sum;
+    private double strategyCategoryBonus;
+    private double commercialPenalty;
+    private double timeMultiplier = 1.0;
     private List<Node> children = new ArrayList<>();
     private List<Keyword> keywords = new ArrayList<>();
 
@@ -23,6 +26,8 @@ public class Node {
 
     public double calculateSum() {
         double total = 0.0;
+        total += strategyCategoryBonus;
+        total += commercialPenalty;
         if (keywords != null) {
             for (Keyword keyword : keywords) {
                 if (keyword != null) {
@@ -37,8 +42,8 @@ public class Node {
                 }
             }
         }
-        this.sum = total;
-        return total;
+        this.sum = total * timeMultiplier;
+        return this.sum;
     }
 
     public String getName() {
@@ -63,6 +68,30 @@ public class Node {
 
     public void setSum(double sum) {
         this.sum = sum;
+    }
+
+    public double getStrategyCategoryBonus() {
+        return strategyCategoryBonus;
+    }
+
+    public void setStrategyCategoryBonus(double strategyCategoryBonus) {
+        this.strategyCategoryBonus = strategyCategoryBonus;
+    }
+
+    public double getCommercialPenalty() {
+        return commercialPenalty;
+    }
+
+    public void setCommercialPenalty(double commercialPenalty) {
+        this.commercialPenalty = commercialPenalty;
+    }
+
+    public double getTimeMultiplier() {
+        return timeMultiplier;
+    }
+
+    public void setTimeMultiplier(double timeMultiplier) {
+        this.timeMultiplier = timeMultiplier;
     }
 
     public List<Node> getChildren() {

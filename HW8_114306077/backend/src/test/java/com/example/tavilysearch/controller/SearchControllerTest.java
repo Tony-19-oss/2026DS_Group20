@@ -100,7 +100,7 @@ class SearchControllerTest {
                 .andExpect(content().string(org.hamcrest.Matchers.containsString(
                         "荒野亂鬥攻略延伸資料")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString(
-                        "神操作，漂亮！")));
+                        "brawl-stars-clown.gif")));
 
         verify(viewControl).handleSearchRequest("牛肉麵", "");
     }

@@ -161,18 +161,11 @@
     </section>
 
     <dialog id="challengeCelebration" class="challenge-celebration"
-            aria-labelledby="challengeTitle"
+            aria-label="小丑表情動畫"
             th:if="${isOutOfDomain and searched and !#lists.isEmpty(results)}">
         <div class="challenge-card">
-            <span id="challengeTitle" class="challenge-label">CHALLENGE CLEARED!</span>
             <img class="challenge-clown" th:src="@{/brawl-stars-clown.gif}"
                  alt="小丑表情動畫">
-            <p class="challenge-bubble">神操作，漂亮！</p>
-            <form method="dialog">
-                <button class="ready-button challenge-close" type="submit">
-                    <span>關閉</span>
-                </button>
-            </form>
         </div>
     </dialog>
 
@@ -217,6 +210,16 @@
 
     if (challengeDialog && !challengeDialog.open) {
         challengeDialog.showModal();
+        challengeDialog.addEventListener("click", (event) => {
+            if (event.target === challengeDialog) {
+                challengeDialog.close();
+            }
+        });
+        window.setTimeout(() => {
+            if (challengeDialog.open) {
+                challengeDialog.close();
+            }
+        }, 2500);
     }
 </script>
 </body>

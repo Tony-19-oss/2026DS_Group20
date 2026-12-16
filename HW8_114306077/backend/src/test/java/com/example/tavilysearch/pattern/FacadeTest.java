@@ -24,6 +24,62 @@ import com.example.tavilysearch.service.TavilySearchService;
 class FacadeTest {
 
     @Test
+    void scoresUnknownQueriesWithRawTokensAndGameTerms() {
+        String url = "https://example.com/guide";
+        String html = """
+                <html><head><title>荒野亂鬥攻略</title></head>
+                <body>牛肉麵相關的荒野亂鬥改版攻略資料。</body></html>
+                """;
+        HTMLHandler htmlHandler = spy(new HTMLHandler(mock(TavilySearchService.class)));
+        doReturn(List.of(new TavilySearchService.SearchResult(
+                "荒野亂鬥攻略", url, "牛肉麵相關的荒野亂鬥改版攻略資料。")))
+                .when(htmlHandler).search("牛肉麵", "");
+        doReturn(html).when(htmlHandler).getHTML(url);
+
+        List<Node> results = new Facade(htmlHandler, new KeywordMapper())
+                .executeStrategySearch("牛肉麵", null);
+
+        assertEquals(1, results.size());
+        assertTrue(results.get(0).getSum() > 0.0);
+        assertEquals(1.0, results.get(0).getTargetEntityMultiplier());
+        assertTrue(results.get(0).getKeywords().stream()
+                .anyMatch(keyword -> keyword.getName().equals("肉麵")
+                        && keyword.getWeight() == 2.5));
+        assertTrue(results.get(0).getKeywords().stream()
+                .anyMatch(keyword -> keyword.getName().equals("改版")));
+    }
+
+    @Test
+    void locksKnownBrawlerSearchesToPagesMentioningTheTarget() {
+        String unrelatedUrl = "https://brawlify.com/";
+        String targetUrl = "https://example.com/sandy-guide";
+        String unrelatedHtml = """
+                <html><head><title>Brawl Stars</title></head>
+                <body>%s</body></html>
+                """.formatted("荒野亂鬥攻略造型改版極限威能星徽 ".repeat(20));
+        String targetHtml = """
+                <html><head><title>Sandy Guide</title></head>
+                <body>%s</body></html>
+                """.formatted("Sandy guide for Brawl Stars. ".repeat(8));
+        HTMLHandler htmlHandler = spy(new HTMLHandler(mock(TavilySearchService.class)));
+        doReturn(List.of(
+                new TavilySearchService.SearchResult(
+                        "Brawl Stars", unrelatedUrl, "荒野亂鬥攻略"),
+                new TavilySearchService.SearchResult(
+                        "Sandy Guide", targetUrl, "Sandy guide")))
+                .when(htmlHandler).search("沙迪 Sandy 莎迪", "");
+        doReturn(unrelatedHtml).when(htmlHandler).getHTML(unrelatedUrl);
+        doReturn(targetHtml).when(htmlHandler).getHTML(targetUrl);
+
+        List<Node> ranked = new Facade(htmlHandler, new KeywordMapper())
+                .executeStrategySearch("沙迪", null);
+
+        assertEquals(targetUrl, ranked.get(0).getUrl());
+        assertEquals(1.0, ranked.get(0).getTargetEntityMultiplier());
+        assertEquals(0.1, ranked.get(1).getTargetEntityMultiplier());
+    }
+
+    @Test
     void buildsAndRanksWeightedSearchTreeAndRegistersSingleton() {
         String parentUrl = "https://brawlify.com/guide/gem-grab";
         String childUrl = "https://brawlify.com/guide/gem-grab-map";

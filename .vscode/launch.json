@@ -19,7 +19,7 @@
             "projectName": "com.example-tavily-search",
             "env": {
                 "TAVILY_ENABLED": "true",
-                "TAVILY_API_KEY": "API KEY",
+                "TAVILY_API_KEY": "${env:TAVILY_API_KEY}"
             }
         }
     ]

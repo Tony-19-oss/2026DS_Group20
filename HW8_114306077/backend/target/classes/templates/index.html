@@ -75,12 +75,12 @@
                     <option value="2021-11-01" th:selected="${afterDate == '2021-11-01'}">S09 - 亂鬥好萊塢（2021/11）</option>
                     <option value="2021-09-01" th:selected="${afterDate == '2021-09-01'}">S08 - 童話大亂鬥（2021/09）</option>
                     <option value="2021-06-01" th:selected="${afterDate == '2021-06-01'}">S07 - 侏羅紀水花（2021/06）</option>
-                    <option value="2021-04-01" th:selected="${afterDate == '2021-04-01'}">S06 - 淘金熱（2021/04）</option>
-                    <option value="2021-01-01" th:selected="${afterDate == '2021-01-01'}">S05 - 星際部隊（2021/01）</option>
+                    <option value="2021-04-01" th:selected="${afterDate == '2021-04-01'}">S06 - 黃金手臂幫／淘金熱（2021/04）</option>
+                    <option value="2021-01-01" th:selected="${afterDate == '2021-01-01'}">S05 - 星際艦隊（2021/01）</option>
                     <option value="2020-11-01" th:selected="${afterDate == '2020-11-01'}">S04 - 假日大作戰（2020/11）</option>
                     <option value="2020-09-01" th:selected="${afterDate == '2020-09-01'}">S03 - 歡迎來到星妙樂園（2020/09）</option>
-                    <option value="2020-07-01" th:selected="${afterDate == '2020-07-01'}">S02 - 怪獸之夏（2020/07）</option>
-                    <option value="2020-05-01" th:selected="${afterDate == '2020-05-01'}">S01 - 塔拉的市集（2020/05）</option>
+                    <option value="2020-07-01" th:selected="${afterDate == '2020-07-01'}">S02 - 怪獸盛夏（2020/07）</option>
+                    <option value="2020-05-01" th:selected="${afterDate == '2020-05-01'}">S01 - 格爾／塔拉的市集（2020/05）</option>
                 </select>
             </div>
         </form>
@@ -108,6 +108,8 @@
         </div>
 
         <div class="notice error" th:if="${error}" th:text="${error}"></div>
+        <div class="notice" th:if="${expandedSearchNotice}"
+             th:text="|「${query}」並非標準英雄或模式名稱，以下為您找出與《荒野亂鬥》最相關的延伸結果：|"></div>
         <div class="notice" th:if="${searched and #lists.isEmpty(results)}">
             尚無可顯示的資料，換個關鍵字再試一次！
         </div>
@@ -158,6 +160,22 @@
         </article>
     </section>
 
+    <dialog id="challengeCelebration" class="challenge-celebration"
+            aria-labelledby="challengeTitle"
+            th:if="${isOutOfDomain and searched and !#lists.isEmpty(results)}">
+        <div class="challenge-card">
+            <span id="challengeTitle" class="challenge-label">CHALLENGE CLEARED!</span>
+            <img class="challenge-clown" th:src="@{/brawl-stars-clown.gif}"
+                 alt="小丑表情動畫">
+            <p class="challenge-bubble">神操作，漂亮！</p>
+            <form method="dialog">
+                <button class="ready-button challenge-close" type="submit">
+                    <span>關閉</span>
+                </button>
+            </form>
+        </div>
+    </dialog>
+
 </main>
 
 <dialog id="searchFeedback" class="game-modal" th:if="${popupMessage != null}">
@@ -177,6 +195,7 @@
     const searchForm = document.querySelector(".search-form");
     const loadingOverlay = document.getElementById("loadingOverlay");
     const feedbackDialog = document.getElementById("searchFeedback");
+    const challengeDialog = document.getElementById("challengeCelebration");
 
     if (searchForm && loadingOverlay) {
         searchForm.addEventListener("submit", (event) => {
@@ -194,6 +213,10 @@
 
     if (feedbackDialog && !feedbackDialog.open) {
         feedbackDialog.showModal();
+    }
+
+    if (challengeDialog && !challengeDialog.open) {
+        challengeDialog.showModal();
     }
 </script>
 </body>

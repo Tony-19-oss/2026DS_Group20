@@ -27,6 +27,10 @@ public class ViewControl {
         return currentCommand.execute();
     }
 
+    public boolean isKnownKeyword(String keyword) {
+        return facade.isKnownKeyword(keyword);
+    }
+
     private String validateKeyword(String keyword) {
         if (keyword == null || keyword.isBlank()) {
             throw new InvalidSearchRequestException("請輸入搜尋關鍵字。");

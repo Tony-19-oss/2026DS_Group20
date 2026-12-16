@@ -5,6 +5,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
@@ -18,16 +21,21 @@ import com.example.tavilysearch.model.Keyword;
 import com.example.tavilysearch.service.HTMLHandler;
 import com.example.tavilysearch.service.KeywordMapper;
 import com.example.tavilysearch.service.TavilySearchService.SearchResult;
+import com.example.tavilysearch.util.TargetEntityMatcher;
 
 @Component
 public class Facade {
 
     private static final Logger logger = LoggerFactory.getLogger(Facade.class);
+    private static final Pattern QUERY_TOKEN = Pattern.compile("[\\p{L}\\p{N}]+");
+    private static final List<String> GENERAL_GAME_TERMS = List.of(
+            "荒野亂鬥", "Brawl Stars", "攻略", "造型", "改版", "極限威能", "星徽");
     private static Facade instance;
 
     private HTMLHandler htmlHandler;
     private KeywordMapper keywordMapper;
     private Tree strategyTree;
+    private final Map<String, List<Node>> searchCache = new ConcurrentHashMap<>();
 
     public Facade(HTMLHandler htmlHandler, KeywordMapper keywordMapper) {
         this.htmlHandler = htmlHandler;
@@ -48,28 +56,50 @@ public class Facade {
         }
 
         String query = rawQuery.trim();
+        String normalizedAfterDate = afterDate == null || afterDate.isBlank()
+                ? ""
+                : afterDate.trim();
+        String cacheKey = query.toLowerCase(Locale.ROOT) + "|" + normalizedAfterDate;
+        List<Node> cached = searchCache.get(cacheKey);
+        if (cached != null) {
+            return cached;
+        }
         List<Keyword> keywords = createWeightedKeywords(query);
-        String expandedQuery = keywords.stream()
-                .map(Keyword::getName)
-                .reduce((first, second) -> first + " OR " + second)
+        String expandedQuery = keywordMapper.getMappedKeywords(query).stream()
+                .distinct()
+                .reduce((first, second) -> first + " " + second)
                 .orElse(query);
 
         Node virtualRoot = new Node("Strategy search", "");
         strategyTree = new Tree(virtualRoot);
-        List<SearchResult> results = htmlHandler.search(expandedQuery, afterDate);
+        List<SearchResult> results = htmlHandler.search(expandedQuery, normalizedAfterDate);
         for (SearchResult result : results) {
             String pageHtml = retrieveHtml(result.url(), result.title(), result.content());
             if (pageHtml == null) {
                 continue;
             }
 
-            Node resultNode = createNode(result.title(), result.url(), pageHtml, keywords);
+            Node resultNode = createNode(
+                    result.title(),
+                    result.url(),
+                    pageHtml,
+                    result.content(),
+                    keywords,
+                    KeywordMapper.getTargetTerms(query),
+                    normalizedAfterDate);
             virtualRoot.getChildren().add(resultNode);
-            addSubLinks(resultNode, pageHtml, keywords);
+            addSubLinks(
+                    resultNode,
+                    pageHtml,
+                    keywords,
+                    KeywordMapper.getTargetTerms(query),
+                    normalizedAfterDate);
         }
 
         virtualRoot.calculateSum();
-        return strategyTree.rank();
+        List<Node> ranked = strategyTree.rank().stream().limit(10).toList();
+        searchCache.put(cacheKey, ranked);
+        return ranked;
     }
 
     private static synchronized void registerInstance(Facade facade) {
@@ -78,28 +108,95 @@ public class Facade {
 
     private List<Keyword> createWeightedKeywords(String query) {
         Map<String, Keyword> weightedKeywords = new LinkedHashMap<>();
-        weightedKeywords.put(normalize(query), new Keyword(query, 2.0, 0, 0));
-        for (String mappedKeyword : keywordMapper.getMappedKeywords(query)) {
-            if (mappedKeyword != null && !mappedKeyword.isBlank()) {
-                weightedKeywords.putIfAbsent(
-                        normalize(mappedKeyword),
-                        new Keyword(mappedKeyword, 1.0, 0, 0));
+        boolean knownKeyword = keywordMapper.hasKnownKeyword(query);
+        double queryWeight = knownKeyword ? 2.0 : 2.5;
+        addKeyword(weightedKeywords, query, queryWeight);
+        if (!knownKeyword) {
+            Matcher matcher = QUERY_TOKEN.matcher(query);
+            while (matcher.find()) {
+                String token = matcher.group();
+                addKeyword(weightedKeywords, token, 2.5);
+                addChineseBigrams(weightedKeywords, token);
             }
+        } else {
+            for (String mappedKeyword : keywordMapper.getMappedKeywords(query)) {
+                addKeyword(weightedKeywords, mappedKeyword, 1.0);
+            }
+        }
+        for (String term : GENERAL_GAME_TERMS) {
+            addKeyword(weightedKeywords, term, 1.0);
         }
         return new ArrayList<>(weightedKeywords.values());
     }
 
-    private Node createNode(String name, String url, String html, List<Keyword> keywords) {
+    public boolean isKnownKeyword(String query) {
+        return keywordMapper.hasKnownKeyword(query);
+    }
+
+    private void addKeyword(Map<String, Keyword> keywords, String name, double weight) {
+        if (name != null && !name.isBlank()) {
+            keywords.putIfAbsent(
+                    normalize(name),
+                    new Keyword(name.trim(), weight, 0, 0));
+        }
+    }
+
+    private void addChineseBigrams(Map<String, Keyword> keywords, String token) {
+        if (token.codePoints().noneMatch(
+                codePoint -> Character.UnicodeScript.of(codePoint)
+                        == Character.UnicodeScript.HAN)) {
+            return;
+        }
+        int[] codePoints = token.codePoints().toArray();
+        if (codePoints.length < 3) {
+            return;
+        }
+        for (int index = 0; index < codePoints.length - 1; index++) {
+            addKeyword(
+                    keywords,
+                    new String(codePoints, index, 2),
+                    2.5);
+        }
+    }
+
+    private Node createNode(
+            String name,
+            String url,
+            String html,
+            String summary,
+            List<Keyword> keywords,
+            List<String> targetTerms,
+            String afterDate) {
         Node node = new Node(name, url);
         List<Keyword> nodeKeywords = keywords.stream()
                 .map(keyword -> new Keyword(keyword.getName(), keyword.getWeight(), 0, 0))
                 .toList();
         node.setKeywords(new ArrayList<>(nodeKeywords));
         htmlHandler.countKeywords(html, node.getKeywords());
+        HTMLHandler.PageScore pageScore =
+                htmlHandler.analyzePageScore(html, afterDate, url);
+        node.setStrategyCategoryBonus(pageScore.strategyCategoryBonus());
+        node.setCommercialPenalty(pageScore.commercialPenalty());
+        node.setSeasonRelevanceBonus(pageScore.seasonRelevanceBonus());
+        node.setTimeMultiplier(pageScore.timeMultiplier());
+        node.setSnippetFallbackMultiplier(pageScore.snippetFallbackMultiplier());
+        node.setDomainAuthorityMultiplier(pageScore.domainAuthorityMultiplier());
+        node.setLanguageAffinityMultiplier(pageScore.languageAffinityMultiplier());
+        node.setContentQualityMultiplier(pageScore.contentQualityMultiplier());
+        int targetCount = TargetEntityMatcher.countPageOccurrences(html, summary, targetTerms);
+        node.setTargetEntityMultiplier(targetCount == 0 ? 0.1 : 1.0);
+        if (TargetEntityMatcher.titleContainsTarget(html, targetTerms)) {
+            node.setTargetTitleBonus(30.0);
+        }
         return node;
     }
 
-    private void addSubLinks(Node parent, String parentHtml, List<Keyword> keywords) {
+    private void addSubLinks(
+            Node parent,
+            String parentHtml,
+            List<Keyword> keywords,
+            List<String> targetTerms,
+            String afterDate) {
         for (String childUrl : htmlHandler.getSubLinks(parentHtml, parent.getUrl())) {
             String childHtml = retrieveHtml(childUrl, null, null);
             if (childHtml == null) {
@@ -109,39 +206,60 @@ public class Facade {
             if (childTitle.isBlank()) {
                 childTitle = childUrl;
             }
-            parent.getChildren().add(createNode(childTitle, childUrl, childHtml, keywords));
+            parent.getChildren().add(
+                    createNode(
+                            childTitle,
+                            childUrl,
+                            childHtml,
+                            null,
+                            keywords,
+                            targetTerms,
+                            afterDate));
         }
     }
 
     private String retrieveHtml(String url, String fallbackTitle, String fallbackContent) {
         try {
             String html = htmlHandler.getHTML(url);
+            Document document = Jsoup.parse(html);
+            String text = document.body() == null ? "" : document.body().text();
+            if (text.length() < 80) {
+                String fallbackText = String.join(" ",
+                        fallbackTitle == null ? "" : fallbackTitle,
+                        fallbackContent == null ? "" : fallbackContent).trim();
+                if (!fallbackText.isBlank()) {
+                    if (document.body() == null) {
+                        document.appendElement("body");
+                    }
+                    document.body().appendText(" " + fallbackText);
+                    document.head().appendElement("meta")
+                            .attr("name", "brawl-snippet-fallback")
+                            .attr("content", "true");
+                    html = document.outerHtml();
+                }
+            }
             if (fallbackTitle != null) {
-                Document document = Jsoup.parse(html);
                 if (document.title().isBlank()) {
                     document.title(fallbackTitle);
                     return document.outerHtml();
                 }
             }
             return html;
-        } catch (IllegalStateException exception) {
-            if (fallbackContent != null && !fallbackContent.isBlank()) {
-                logger.warn("Using the Tavily search summary for {}", url, exception);
-                return summaryAsHtml(fallbackTitle, fallbackContent);
-            }
-            logger.warn("Skipping page because neither HTML nor a Tavily summary was available: {}",
-                    url, exception);
-            return null;
-        } catch (IllegalArgumentException exception) {
-            logger.warn("Skipping page with an invalid URL: {}", url, exception);
-            return null;
+        } catch (RuntimeException exception) {
+            logger.warn("Using the search result snippet for {}", url, exception);
+            return summaryAsHtml(fallbackTitle, fallbackContent);
         }
     }
 
     private String summaryAsHtml(String title, String content) {
         Document document = Document.createShell("");
         document.title(title == null ? "" : title);
-        document.body().text(content);
+        document.body().text(content == null || content.isBlank()
+                ? (title == null ? "" : title)
+                : content);
+        document.head().appendElement("meta")
+                .attr("name", "brawl-snippet-fallback")
+                .attr("content", "true");
         return document.outerHtml();
     }
 

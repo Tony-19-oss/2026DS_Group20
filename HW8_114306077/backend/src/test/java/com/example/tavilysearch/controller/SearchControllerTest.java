@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.view;
 
 import java.util.List;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -18,6 +19,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import com.example.tavilysearch.datastructure.Node;
 import com.example.tavilysearch.pattern.InvalidSearchRequestException;
 import com.example.tavilysearch.pattern.ViewControl;
+import com.example.tavilysearch.service.KeywordMapper;
 import com.example.tavilysearch.service.SearchException;
 
 @WebMvcTest(SearchController.class)
@@ -29,19 +31,27 @@ class SearchControllerTest {
     @MockitoBean
     private ViewControl viewControl;
 
+    @MockitoBean
+    private KeywordMapper keywordMapper;
+
     @Test
     void rendersStrategyResultsAndPassesDateToMediator() throws Exception {
+        when(keywordMapper.getKnownTerms()).thenReturn(Set.of("雪莉", "Shelly"));
         when(viewControl.handleSearchRequest("Shelly", "2026-01-01"))
                 .thenReturn(List.of(new Node("Shelly guide", "https://example.com/guide")));
 
-        mockMvc.perform(get("/").param("query", "Shelly").param("afterDate", "2026-01-01"))
+        String html = mockMvc.perform(
+                        get("/").param("query", "Shelly").param("afterDate", "2026-01-01"))
                 .andExpect(status().isOk())
                 .andExpect(view().name("index"))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("Shelly guide")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("SCORE")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("0.00")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("READY!")))
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("skull-spinner")));
+                .andExpect(content().string(
+                        org.hamcrest.Matchers.containsString("brawl-loading-star.apng")))
+                .andReturn().getResponse().getContentAsString();
+        org.junit.jupiter.api.Assertions.assertFalse(html.contains("challenge-celebration"));
 
         verify(viewControl).handleSearchRequest("Shelly", "2026-01-01");
     }
@@ -72,5 +82,40 @@ class SearchControllerTest {
         mockMvc.perform(get("/").param("query", "Meta"))
                 .andExpect(status().isOk())
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("搜尋服務尚未設定。")));
+    }
+
+    @Test
+    void showsNonBlockingExpansionNoticeForUnknownLowScoringQuery() throws Exception {
+        when(keywordMapper.getKnownTerms()).thenReturn(Set.of("雪莉", "Shelly"));
+        when(viewControl.handleSearchRequest("牛肉麵", ""))
+                .thenReturn(List.of(new Node(
+                        "荒野亂鬥攻略延伸資料",
+                        "https://example.com/guide")));
+        when(viewControl.isKnownKeyword("牛肉麵")).thenReturn(false);
+
+        mockMvc.perform(get("/").param("query", "牛肉麵"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString(
+                        "並非標準英雄或模式名稱")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString(
+                        "荒野亂鬥攻略延伸資料")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString(
+                        "神操作，漂亮！")));
+
+        verify(viewControl).handleSearchRequest("牛肉麵", "");
+    }
+
+    @Test
+    void treatsCloseBrawlerMisspellingsAsInDomain() throws Exception {
+        when(keywordMapper.getKnownTerms()).thenReturn(Set.of("雪莉", "Shelly"));
+        when(viewControl.handleSearchRequest("Shellyy", ""))
+                .thenReturn(List.of(new Node("Shelly guide", "https://example.com")));
+
+        String html = mockMvc.perform(get("/").param("query", "Shellyy"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        org.junit.jupiter.api.Assertions.assertTrue(html.contains("Shelly guide"));
+        org.junit.jupiter.api.Assertions.assertFalse(html.contains("challenge-celebration"));
     }
 }

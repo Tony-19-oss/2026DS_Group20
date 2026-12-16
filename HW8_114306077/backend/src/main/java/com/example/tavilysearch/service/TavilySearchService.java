@@ -87,7 +87,12 @@ public class TavilySearchService {
         Set<String> terms = new LinkedHashSet<>();
         terms.add("荒野亂鬥");
         terms.add("Brawl Stars");
-        terms.addAll(getMappedTerms(query));
+        String queryWithoutSeasonFilters = query == null
+                ? ""
+                : query.replaceAll(
+                        "(?i)(?:^|\\s)(?:after|before):\\d{4}-\\d{2}-\\d{2}",
+                        "").trim();
+        terms.addAll(getMappedTerms(queryWithoutSeasonFilters));
         String baseQuery = String.join(" ", terms);
         java.util.regex.Matcher afterMatcher = java.util.regex.Pattern
                 .compile("(?i)(^|\\s)after:\\d{4}-\\d{2}-\\d{2}(?=\\s|$)")

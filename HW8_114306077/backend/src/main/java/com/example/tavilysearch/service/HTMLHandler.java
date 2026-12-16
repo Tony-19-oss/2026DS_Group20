@@ -22,6 +22,7 @@ import org.springframework.stereotype.Service;
 
 import com.example.tavilysearch.model.Keyword;
 import com.example.tavilysearch.service.TavilySearchService.SearchResult;
+import com.example.tavilysearch.util.ExactSeasonFilterUtil;
 
 @Service
 public class HTMLHandler {
@@ -34,6 +35,12 @@ public class HTMLHandler {
             "Mozilla/5.0 (compatible; BrawlStarsStrategySearch/1.0)";
     private static final Pattern AFTER_FILTER = Pattern.compile(
             "(?i)(?:^|\\s)after:\\d{4}-\\d{2}-\\d{2}(?=\\s|$)");
+    private static final Pattern BEFORE_FILTER = Pattern.compile(
+            "(?i)(?:^|\\s)before:\\d{4}-\\d{2}-\\d{2}(?=\\s|$)");
+    private static final Pattern ISO_DATE = Pattern.compile(
+            "(?<!\\d)(\\d{4})-(\\d{2})-(\\d{2})(?!\\d)");
+    private static final Pattern CHINESE_DATE = Pattern.compile(
+            "(\\d{4})年(\\d{1,2})月(\\d{1,2})日");
     private static final List<String> PRIORITY_SOURCES = List.of(
             "forum.gamer.com.tw",
             "reddit.com",
@@ -58,17 +65,32 @@ public class HTMLHandler {
             return trimmedQuery;
         }
 
+        LocalDate startDate;
         try {
-            LocalDate.parse(afterDate.trim());
+            startDate = LocalDate.parse(afterDate.trim());
         } catch (DateTimeParseException exception) {
             throw new IllegalArgumentException("afterDate must use YYYY-MM-DD format", exception);
         }
-        if (AFTER_FILTER.matcher(trimmedQuery).find()) {
+        if (!ExactSeasonFilterUtil.isSeasonStart(startDate)) {
+            throw new IllegalArgumentException("afterDate must be a valid season start date");
+        }
+        if (AFTER_FILTER.matcher(trimmedQuery).find()
+                && (BEFORE_FILTER.matcher(trimmedQuery).find()
+                || ExactSeasonFilterUtil.getNextSeasonDate(startDate) == null)) {
             return trimmedQuery;
         }
-        return trimmedQuery.isEmpty()
-                ? "after:" + afterDate.trim()
-                : trimmedQuery + " after:" + afterDate.trim();
+        StringBuilder filtered = new StringBuilder(trimmedQuery);
+        if (!AFTER_FILTER.matcher(filtered).find()) {
+            if (!filtered.isEmpty()) {
+                filtered.append(' ');
+            }
+            filtered.append("after:").append(afterDate.trim());
+        }
+        LocalDate nextSeasonDate = ExactSeasonFilterUtil.getNextSeasonDate(startDate);
+        if (nextSeasonDate != null && !BEFORE_FILTER.matcher(filtered).find()) {
+            filtered.append(" before:").append(nextSeasonDate);
+        }
+        return filtered.toString();
     }
 
     public List<SearchResult> search(String query, String afterDate) {
@@ -134,6 +156,128 @@ public class HTMLHandler {
                 keyword.setTitleCount(countOccurrences(title, keyword.getName()));
                 keyword.setBodyCount(countOccurrences(body, keyword.getName()));
             }
+        }
+    }
+
+    public PageScore analyzePageScore(String html) {
+        return analyzePageScore(html, null);
+    }
+
+    public PageScore analyzePageScore(String html, String afterDate) {
+        if (html == null) {
+            throw new IllegalArgumentException("html must not be null");
+        }
+        Document document = Jsoup.parse(html);
+        String title = document.title().toLowerCase(Locale.ROOT);
+        String body = document.body() == null
+                ? ""
+                : document.body().text().toLowerCase(Locale.ROOT);
+        String searchableText = title + "\n" + body;
+
+        int categoryCount = 0;
+        categoryCount += categoryMatched(searchableText, "星徽", "Star Power") ? 1 : 0;
+        categoryCount += categoryMatched(searchableText, "配件", "Gadget") ? 1 : 0;
+        categoryCount += categoryMatched(searchableText, "極限威能", "Hypercharge") ? 1 : 0;
+        categoryCount += categoryMatched(searchableText, "排位", "Ranked") ? 1 : 0;
+        categoryCount += categoryMatched(searchableText, "連招", "Combo") ? 1 : 0;
+
+        boolean commercialNoise = categoryMatched(searchableText, "代儲")
+                || categoryMatched(searchableText, "帳號")
+                || categoryMatched(searchableText, "禮包碼");
+        return new PageScore(
+                categoryCount * 4.0,
+                commercialNoise ? -50.0 : 0.0,
+                calculateTimeMultiplier(html, afterDate));
+    }
+
+    public LocalDate extractPageDate(String html) {
+        if (html == null || html.isBlank()) {
+            return null;
+        }
+        Document document = Jsoup.parse(html);
+        for (Element meta : document.select("meta")) {
+            String key = (meta.attr("name") + " " + meta.attr("property"))
+                    .toLowerCase(Locale.ROOT);
+            if (key.contains("date")
+                    || key.contains("published")
+                    || key.contains("pubdate")
+                    || key.contains("modified")) {
+                LocalDate date = parseDateValue(meta.attr("content"));
+                if (date == null) {
+                    date = parseDateValue(meta.attr("datetime"));
+                }
+                if (date != null) {
+                    return date;
+                }
+            }
+        }
+        String bodyPrefix = document.body() == null ? "" : document.body().text();
+        if (bodyPrefix.length() > 800) {
+            bodyPrefix = bodyPrefix.substring(0, 800);
+        }
+        return parseDateValue(bodyPrefix);
+    }
+
+    public double calculateTimeMultiplier(String html, String afterDate) {
+        LocalDate pageDate = extractPageDate(html);
+        if (afterDate == null || afterDate.isBlank()) {
+            if (pageDate == null) {
+                return 0.7;
+            }
+            return switch (pageDate.getYear()) {
+                case 2026 -> 1.3;
+                case 2025 -> 1.1;
+                case 2024 -> 0.9;
+                default -> 0.7;
+            };
+        }
+        return ExactSeasonFilterUtil.isInSeason(pageDate, afterDate) ? 1.5 : 0.15;
+    }
+
+    private LocalDate parseDateValue(String text) {
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        java.util.regex.Matcher isoMatcher = ISO_DATE.matcher(text);
+        if (isoMatcher.find()) {
+            try {
+                return LocalDate.of(
+                        Integer.parseInt(isoMatcher.group(1)),
+                        Integer.parseInt(isoMatcher.group(2)),
+                        Integer.parseInt(isoMatcher.group(3)));
+            } catch (RuntimeException ignored) {
+                // Try the Chinese date format below.
+            }
+        }
+        java.util.regex.Matcher chineseMatcher = CHINESE_DATE.matcher(text);
+        if (chineseMatcher.find()) {
+            try {
+                return LocalDate.of(
+                        Integer.parseInt(chineseMatcher.group(1)),
+                        Integer.parseInt(chineseMatcher.group(2)),
+                        Integer.parseInt(chineseMatcher.group(3)));
+            } catch (RuntimeException ignored) {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private boolean categoryMatched(String text, String... terms) {
+        for (String term : terms) {
+            if (countOccurrences(text, term) > 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public record PageScore(
+            double strategyCategoryBonus,
+            double commercialPenalty,
+            double timeMultiplier) {
+        public PageScore(double strategyCategoryBonus, double commercialPenalty) {
+            this(strategyCategoryBonus, commercialPenalty, 1.0);
         }
     }
 

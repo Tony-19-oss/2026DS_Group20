@@ -41,7 +41,8 @@ class SearchControllerTest {
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("SCORE")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("0.00")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("READY!")))
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("skull-spinner")));
+                .andExpect(content().string(
+                        org.hamcrest.Matchers.containsString("brawl-loading-star.apng")));
 
         verify(viewControl).handleSearchRequest("Shelly", "2026-01-01");
     }

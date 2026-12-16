@@ -13,6 +13,13 @@ public class Node {
     private double strategyCategoryBonus;
     private double commercialPenalty;
     private double timeMultiplier = 1.0;
+    private double snippetFallbackMultiplier = 1.0;
+    private double domainAuthorityMultiplier = 1.0;
+    private double languageAffinityMultiplier = 1.0;
+    private double contentQualityMultiplier = 1.0;
+    private double seasonRelevanceBonus;
+    private double targetEntityMultiplier = 1.0;
+    private double targetTitleBonus;
     private List<Node> children = new ArrayList<>();
     private List<Keyword> keywords = new ArrayList<>();
 
@@ -28,6 +35,8 @@ public class Node {
         double total = 0.0;
         total += strategyCategoryBonus;
         total += commercialPenalty;
+        total += seasonRelevanceBonus;
+        total += targetTitleBonus;
         if (keywords != null) {
             for (Keyword keyword : keywords) {
                 if (keyword != null) {
@@ -42,7 +51,16 @@ public class Node {
                 }
             }
         }
-        this.sum = total * timeMultiplier;
+        if (total == 0.0) {
+            total = 0.25;
+        }
+        this.sum = total
+                * timeMultiplier
+                * snippetFallbackMultiplier
+                * domainAuthorityMultiplier
+                * languageAffinityMultiplier
+                * contentQualityMultiplier
+                * targetEntityMultiplier;
         return this.sum;
     }
 
@@ -92,6 +110,50 @@ public class Node {
 
     public void setTimeMultiplier(double timeMultiplier) {
         this.timeMultiplier = timeMultiplier;
+    }
+
+    public double getSnippetFallbackMultiplier() {
+        return snippetFallbackMultiplier;
+    }
+
+    public void setSnippetFallbackMultiplier(double snippetFallbackMultiplier) {
+        this.snippetFallbackMultiplier = snippetFallbackMultiplier;
+    }
+
+    public double getDomainAuthorityMultiplier() {
+        return domainAuthorityMultiplier;
+    }
+
+    public void setDomainAuthorityMultiplier(double domainAuthorityMultiplier) {
+        this.domainAuthorityMultiplier = domainAuthorityMultiplier;
+    }
+
+    public double getLanguageAffinityMultiplier() {
+        return languageAffinityMultiplier;
+    }
+
+    public void setLanguageAffinityMultiplier(double languageAffinityMultiplier) {
+        this.languageAffinityMultiplier = languageAffinityMultiplier;
+    }
+
+    public void setContentQualityMultiplier(double contentQualityMultiplier) {
+        this.contentQualityMultiplier = contentQualityMultiplier;
+    }
+
+    public void setSeasonRelevanceBonus(double seasonRelevanceBonus) {
+        this.seasonRelevanceBonus = seasonRelevanceBonus;
+    }
+
+    public double getTargetEntityMultiplier() {
+        return targetEntityMultiplier;
+    }
+
+    public void setTargetEntityMultiplier(double targetEntityMultiplier) {
+        this.targetEntityMultiplier = targetEntityMultiplier;
+    }
+
+    public void setTargetTitleBonus(double targetTitleBonus) {
+        this.targetTitleBonus = targetTitleBonus;
     }
 
     public List<Node> getChildren() {

@@ -32,4 +32,20 @@ class TreeTest {
         Tree tree = new Tree(virtualRoot);
         assertIterableEquals(List.of(parent, other, child), tree.rank());
     }
+
+    @Test
+    void givesUnmatchedPagesANonZeroBaselineScore() {
+        Node page = new Node("Unmatched result", "https://example.com");
+
+        assertEquals(0.25, page.calculateSum());
+    }
+
+    @Test
+    void addsSeasonRelevanceBonusWithoutApplyingHistoricalDecay() {
+        Node page = new Node("Season result", "https://example.com");
+        page.setSeasonRelevanceBonus(25.0);
+        page.setTimeMultiplier(1.0);
+
+        assertEquals(25.0, page.calculateSum());
+    }
 }

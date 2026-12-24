@@ -7,8 +7,10 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 import java.util.List;
@@ -127,5 +129,47 @@ class FacadeTest {
         List<Node> result = new SearchKeywordCommand("Shelly", null).execute();
 
         assertTrue(result.isEmpty());
+    }
+
+    @Test
+    void deduplicatesSharedSubLinksAndSkipsUnreachableChildPages() {
+        String parentA = "https://brawlify.com/guide/a";
+        String parentB = "https://brawlify.com/guide/b";
+        String sharedChild = "https://brawlify.com/guide/shared";
+        String brokenChild = "https://brawlify.com/guide/broken";
+        String htmlA = """
+                <html><head><title>Shelly A</title></head>
+                <body>Shelly guide A <a href="/guide/shared">Shared</a>
+                <a href="/guide/broken">Broken</a></body></html>
+                """;
+        String htmlB = """
+                <html><head><title>Shelly B</title></head>
+                <body>Shelly guide B <a href="/guide/shared">Shared</a></body></html>
+                """;
+        String sharedHtml = "<html><head><title>Shared</title></head><body>Shelly tips</body></html>";
+
+        HTMLHandler htmlHandler = spy(new HTMLHandler(mock(TavilySearchService.class)));
+        doReturn(List.of(
+                new TavilySearchService.SearchResult("Shelly A", parentA, "Shelly guide A"),
+                new TavilySearchService.SearchResult("Shelly B", parentB, "Shelly guide B")))
+                .when(htmlHandler).search(anyString(), eq(""));
+        doReturn(htmlA).when(htmlHandler).getHTML(parentA);
+        doReturn(htmlB).when(htmlHandler).getHTML(parentB);
+        doReturn(sharedHtml).when(htmlHandler).getHTML(sharedChild);
+        doThrow(new IllegalStateException("timeout")).when(htmlHandler).getHTML(brokenChild);
+
+        List<Node> ranked = new Facade(htmlHandler, new KeywordMapper())
+                .executeStrategySearch("Shelly", null);
+
+        assertEquals(3, ranked.size());
+        verify(htmlHandler, times(1)).getHTML(sharedChild);
+        List<Node> parentNodes = ranked.stream()
+                .filter(node -> node.getUrl().equals(parentA) || node.getUrl().equals(parentB))
+                .toList();
+        assertEquals(2, parentNodes.size());
+        for (Node node : parentNodes) {
+            assertEquals(1, node.getChildren().size());
+            assertEquals(sharedChild, node.getChildren().get(0).getUrl());
+        }
     }
 }

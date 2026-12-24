@@ -48,4 +48,39 @@ class TreeTest {
 
         assertEquals(25.0, page.calculateSum());
     }
+
+    @Test
+    void dampensExcessiveBodyKeywordRepetitionAndClampsPenalizedScoreToZero() {
+        Keyword normal = new Keyword("Shelly", 1.0, 0, 5);
+        Keyword stuffed = new Keyword("Shelly", 1.0, 0, 100);
+        assertEquals(5.0, normal.getScore());
+        org.junit.jupiter.api.Assertions.assertTrue(stuffed.getScore() > normal.getScore());
+        org.junit.jupiter.api.Assertions.assertTrue(stuffed.getScore() < 12.0);
+
+        Node adPage = new Node("Ad page", "https://forum.gamer.com.tw/ad");
+        adPage.setCommercialPenalty(-50.0);
+        adPage.setDomainAuthorityMultiplier(1.25);
+        assertEquals(0.0, adPage.calculateSum());
+    }
+
+    @Test
+    void rankTopKDeduplicatesUrlsAndReturnsHighestScoringNodes() {
+        Node root = new Node("root", "");
+        Node a = new Node("A", "https://example.com/a");
+        Node dupLower = new Node("Shared low", "https://example.com/shared");
+        Node dupHigher = new Node("Shared high", "https://example.com/shared");
+        Node b = new Node("B", "https://example.com/b");
+        Node c = new Node("C", "https://example.com/c");
+
+        a.setSum(10.0);
+        dupLower.setSum(2.0);
+        dupHigher.setSum(8.0);
+        b.setSum(6.0);
+        c.setSum(4.0);
+        root.getChildren().addAll(List.of(a, dupLower, dupHigher, b, c));
+
+        List<Node> topTwo = new Tree(root).rankTopK(2);
+
+        assertIterableEquals(List.of(a, dupHigher), topTwo);
+    }
 }

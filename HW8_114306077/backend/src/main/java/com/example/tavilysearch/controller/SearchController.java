@@ -4,6 +4,7 @@ import com.example.tavilysearch.datastructure.Node;
 import com.example.tavilysearch.pattern.ViewControl;
 import com.example.tavilysearch.service.KeywordMapper;
 import com.example.tavilysearch.service.SearchException;
+import com.example.tavilysearch.util.KeywordRecommender;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -43,6 +44,7 @@ public class SearchController {
         model.addAttribute("results", List.of());
         model.addAttribute("searched", false);
         model.addAttribute("expandedSearchNotice", false);
+        model.addAttribute("recommendedKeywords", List.of());
         boolean isOutOfDomain = query != null
                 && !normalizedQuery.isBlank()
                 && isOutOfDomain(normalizedQuery);
@@ -53,10 +55,19 @@ public class SearchController {
                 List<Node> results = viewControl.handleSearchRequest(normalizedQuery, normalizedAfterDate);
                 model.addAttribute("results", results);
                 model.addAttribute("searched", true);
-                boolean lowScoringUnknownQuery = !viewControl.isKnownKeyword(normalizedQuery)
+                boolean noExactMatch = !normalizedQuery.isBlank()
+                        && !viewControl.isKnownKeyword(normalizedQuery);
+                boolean lowScoringUnknownQuery = noExactMatch
                         && !results.isEmpty()
                         && results.get(0).getSum() < 15.0;
                 model.addAttribute("expandedSearchNotice", lowScoringUnknownQuery);
+                if (isOutOfDomain || noExactMatch || results.isEmpty()) {
+                    List<String> recommendedKeywords = KeywordRecommender.recommend(
+                            normalizedQuery,
+                            keywordMapper.getAllKeywords(),
+                            3);
+                    model.addAttribute("recommendedKeywords", recommendedKeywords);
+                }
                 if (results.isEmpty()) {
                     model.addAttribute("popupMessage", "目前沒有找到戰術資料，請稍後再試或調整版本篩選。");
                 }

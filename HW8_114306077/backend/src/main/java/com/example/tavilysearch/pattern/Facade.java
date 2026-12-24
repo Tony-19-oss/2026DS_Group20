@@ -5,7 +5,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -30,11 +33,17 @@ public class Facade {
     private static final Pattern QUERY_TOKEN = Pattern.compile("[\\p{L}\\p{N}]+");
     private static final List<String> GENERAL_GAME_TERMS = List.of(
             "荒野亂鬥", "Brawl Stars", "攻略", "造型", "改版", "極限威能", "星徽");
+    private static final ExecutorService FETCH_EXECUTOR = Executors.newFixedThreadPool(
+            12,
+            runnable -> {
+                Thread thread = new Thread(runnable, "page-fetch-worker");
+                thread.setDaemon(true);
+                return thread;
+            });
     private static Facade instance;
 
     private HTMLHandler htmlHandler;
     private KeywordMapper keywordMapper;
-    private Tree strategyTree;
     private final Map<String, List<Node>> searchCache = new ConcurrentHashMap<>();
 
     public Facade(HTMLHandler htmlHandler, KeywordMapper keywordMapper) {
@@ -50,7 +59,7 @@ public class Facade {
         return instance;
     }
 
-    public synchronized List<Node> executeStrategySearch(String rawQuery, String afterDate) {
+    public List<Node> executeStrategySearch(String rawQuery, String afterDate) {
         if (rawQuery == null || rawQuery.isBlank()) {
             throw new IllegalArgumentException("Search query must not be blank");
         }
@@ -65,41 +74,90 @@ public class Facade {
             return cached;
         }
         List<Keyword> keywords = createWeightedKeywords(query);
+        List<String> targetTerms = KeywordMapper.getTargetTerms(query);
         String expandedQuery = keywordMapper.getMappedKeywords(query).stream()
                 .distinct()
                 .reduce((first, second) -> first + " " + second)
                 .orElse(query);
 
         Node virtualRoot = new Node("Strategy search", "");
-        strategyTree = new Tree(virtualRoot);
+        Tree strategyTree = new Tree(virtualRoot);
         List<SearchResult> results = htmlHandler.search(expandedQuery, normalizedAfterDate);
-        for (SearchResult result : results) {
-            String pageHtml = retrieveHtml(result.url(), result.title(), result.content());
+
+        // Phase 1: 平行抓取所有搜尋結果主頁面
+        List<CompletableFuture<String>> pageFutures = results.stream()
+                .map(result -> CompletableFuture.supplyAsync(
+                        () -> retrieveHtml(result.url(), result.title(), result.content()),
+                        FETCH_EXECUTOR))
+                .toList();
+
+        List<FetchedPage> fetchedPages = new ArrayList<>();
+        Map<String, CompletableFuture<String>> childFutures = new LinkedHashMap<>();
+        for (int index = 0; index < results.size(); index++) {
+            SearchResult result = results.get(index);
+            String pageHtml = pageFutures.get(index).join();
             if (pageHtml == null) {
                 continue;
             }
+            List<String> subLinks = htmlHandler.getSubLinks(pageHtml, result.url());
+            fetchedPages.add(new FetchedPage(result, pageHtml, subLinks));
+            for (String childUrl : subLinks) {
+                childFutures.computeIfAbsent(
+                        childUrl,
+                        url -> CompletableFuture.supplyAsync(
+                                () -> retrieveHtml(url, null, null),
+                                FETCH_EXECUTOR));
+            }
+        }
 
+        // Phase 2: 平行抓取所有不重複的子連結（避免重複爬與執行緒池死鎖）
+        Map<String, String> childHtmlByUrl = new LinkedHashMap<>();
+        for (Map.Entry<String, CompletableFuture<String>> entry : childFutures.entrySet()) {
+            String childHtml = entry.getValue().join();
+            if (childHtml != null) {
+                childHtmlByUrl.put(entry.getKey(), childHtml);
+            }
+        }
+
+        // Phase 3: 依原本順序組裝樹並評分
+        for (FetchedPage page : fetchedPages) {
             Node resultNode = createNode(
-                    result.title(),
-                    result.url(),
-                    pageHtml,
-                    result.content(),
+                    page.result().title(),
+                    page.result().url(),
+                    page.html(),
+                    page.result().content(),
                     keywords,
-                    KeywordMapper.getTargetTerms(query),
+                    targetTerms,
                     normalizedAfterDate);
             virtualRoot.getChildren().add(resultNode);
-            addSubLinks(
-                    resultNode,
-                    pageHtml,
-                    keywords,
-                    KeywordMapper.getTargetTerms(query),
-                    normalizedAfterDate);
+            for (String childUrl : page.subLinks()) {
+                String childHtml = childHtmlByUrl.get(childUrl);
+                if (childHtml == null) {
+                    continue;
+                }
+                String childTitle = Jsoup.parse(childHtml).title();
+                if (childTitle.isBlank()) {
+                    childTitle = childUrl;
+                }
+                resultNode.getChildren().add(
+                        createNode(
+                                childTitle,
+                                childUrl,
+                                childHtml,
+                                null,
+                                keywords,
+                                targetTerms,
+                                normalizedAfterDate));
+            }
         }
 
         virtualRoot.calculateSum();
-        List<Node> ranked = strategyTree.rank().stream().limit(10).toList();
+        List<Node> ranked = strategyTree.rankTopK(10);
         searchCache.put(cacheKey, ranked);
         return ranked;
+    }
+
+    private record FetchedPage(SearchResult result, String html, List<String> subLinks) {
     }
 
     private static synchronized void registerInstance(Facade facade) {
@@ -191,33 +249,6 @@ public class Facade {
         return node;
     }
 
-    private void addSubLinks(
-            Node parent,
-            String parentHtml,
-            List<Keyword> keywords,
-            List<String> targetTerms,
-            String afterDate) {
-        for (String childUrl : htmlHandler.getSubLinks(parentHtml, parent.getUrl())) {
-            String childHtml = retrieveHtml(childUrl, null, null);
-            if (childHtml == null) {
-                continue;
-            }
-            String childTitle = Jsoup.parse(childHtml).title();
-            if (childTitle.isBlank()) {
-                childTitle = childUrl;
-            }
-            parent.getChildren().add(
-                    createNode(
-                            childTitle,
-                            childUrl,
-                            childHtml,
-                            null,
-                            keywords,
-                            targetTerms,
-                            afterDate));
-        }
-    }
-
     private String retrieveHtml(String url, String fallbackTitle, String fallbackContent) {
         try {
             String html = htmlHandler.getHTML(url);
@@ -246,6 +277,10 @@ public class Facade {
             }
             return html;
         } catch (RuntimeException exception) {
+            if (fallbackTitle == null && fallbackContent == null) {
+                logger.warn("Skipping unreachable sub-link {}", url, exception);
+                return null;
+            }
             logger.warn("Using the search result snippet for {}", url, exception);
             return summaryAsHtml(fallbackTitle, fallbackContent);
         }

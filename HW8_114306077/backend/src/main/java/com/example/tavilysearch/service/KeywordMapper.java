@@ -302,6 +302,10 @@ public class KeywordMapper {
         return terms;
     }
 
+    public Set<String> getAllKeywords() {
+        return getKnownTerms();
+    }
+
     private void addGroup(String... keywords) {
         List<String> group = List.of(keywords);
         for (String keyword : group) {

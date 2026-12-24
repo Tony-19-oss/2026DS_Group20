@@ -49,6 +49,7 @@ class KeywordMapperTest {
     void mapsTheFullCurrentBrawlerRosterAndTraditionalChineseNames() {
         assertTrue(keywordMapper.getKnownTerms().containsAll(
                 List.of("Colt", "柯爾特", "Vince", "文斯", "Glowy", "格魯伊")));
+        assertEquals(keywordMapper.getKnownTerms(), keywordMapper.getAllKeywords());
         assertTrue(keywordMapper.hasKnownKeyword("柯爾特"));
         assertTrue(keywordMapper.getMappedKeywords("賴瑞和羅瑞").contains("Larry & Lawrie"));
         assertTrue(keywordMapper.getMappedKeywords("排位").contains("Ranked"));

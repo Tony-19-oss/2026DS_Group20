@@ -239,4 +239,37 @@ class HTMLHandlerTest {
 
         assertTrue(error.getMessage().contains("HTTP"));
     }
+
+    @Test
+    void removesLayoutNoiseAndUsesWholeWordMatchingForShortEnglishNames() {
+        HTMLHandler handler = new HTMLHandler(mock(TavilySearchService.class));
+        String html = """
+                <html>
+                  <head><title>柯爾特連招教學</title></head>
+                  <body>
+                    <nav>代儲 賣帳號 禮包碼</nav>
+                    <p>This guide is about both maximum range and Bo tips.</p>
+                    <footer>極限威能 排位 代儲</footer>
+                  </body>
+                </html>
+                """;
+        Keyword bo = new Keyword("Bo", 1.0, 0, 0);
+        Keyword max = new Keyword("Max", 1.0, 0, 0);
+
+        handler.countKeywords(html, List.of(bo, max));
+        HTMLHandler.PageScore score = handler.analyzePageScore(html);
+
+        assertEquals(1, bo.getBodyCount());
+        assertEquals(0, max.getBodyCount());
+        assertEquals(0.0, score.commercialPenalty());
+        assertEquals(1.15, score.languageAffinityMultiplier());
+    }
+
+    @Test
+    void doesNotGiveTraditionalChineseBonusToSimplifiedTitles() {
+        HTMLHandler handler = new HTMLHandler(mock(TavilySearchService.class));
+        String html = "<html><head><title>荒野乱斗攻略</title></head><body>body</body></html>";
+
+        assertEquals(1.0, handler.analyzePageScore(html).languageAffinityMultiplier());
+    }
 }

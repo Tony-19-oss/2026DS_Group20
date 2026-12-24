@@ -51,8 +51,11 @@ public class Node {
                 }
             }
         }
-        if (total == 0.0) {
+        if (total == 0.0 && commercialPenalty == 0.0) {
             total = 0.25;
+        }
+        if (total < 0.0) {
+            total = 0.0;
         }
         this.sum = total
                 * timeMultiplier

@@ -108,14 +108,51 @@ class SearchControllerTest {
     @Test
     void treatsCloseBrawlerMisspellingsAsInDomain() throws Exception {
         when(keywordMapper.getKnownTerms()).thenReturn(Set.of("雪莉", "Shelly"));
+        when(keywordMapper.getAllKeywords()).thenReturn(Set.of("雪莉", "Shelly", "Sandy", "Colt"));
+        when(viewControl.isKnownKeyword("Shellyy")).thenReturn(false);
         when(viewControl.handleSearchRequest("Shellyy", ""))
                 .thenReturn(List.of(new Node("Shelly guide", "https://example.com")));
 
         String html = mockMvc.perform(get("/").param("query", "Shellyy"))
                 .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString(
+                        "你是不是想找（荒野亂鬥相關）：")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString(
+                        "/?query=Shelly")))
                 .andReturn().getResponse().getContentAsString();
 
         org.junit.jupiter.api.Assertions.assertTrue(html.contains("Shelly guide"));
         org.junit.jupiter.api.Assertions.assertFalse(html.contains("challenge-celebration"));
+    }
+
+    @Test
+    void recommendsBrawlKeywordsForOutOfDomainQueries() throws Exception {
+        when(keywordMapper.getKnownTerms()).thenReturn(Set.of("沙迪", "雪莉", "Sandy"));
+        when(keywordMapper.getAllKeywords()).thenReturn(Set.of("沙迪", "雪莉", "Sandy", "Colt"));
+        when(viewControl.isKnownKeyword("沙發")).thenReturn(false);
+        when(viewControl.handleSearchRequest("沙發", ""))
+                .thenReturn(List.of(new Node("荒野亂鬥攻略", "https://example.com/guide")));
+
+        mockMvc.perform(get("/").param("query", "沙發"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString(
+                        "你是不是想找（荒野亂鬥相關）：")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString(
+                        "/?query=%E6%B2%99%E8%BF%AA")));
+    }
+
+    @Test
+    void doesNotShowRecommendationsWhenQueryIsKnownAndHasResults() throws Exception {
+        when(keywordMapper.getKnownTerms()).thenReturn(Set.of("雪莉", "Shelly"));
+        when(keywordMapper.getAllKeywords()).thenReturn(Set.of("雪莉", "Shelly", "Sandy"));
+        when(viewControl.isKnownKeyword("Shelly")).thenReturn(true);
+        when(viewControl.handleSearchRequest("Shelly", ""))
+                .thenReturn(List.of(new Node("Shelly guide", "https://example.com/guide")));
+
+        String html = mockMvc.perform(get("/").param("query", "Shelly"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        org.junit.jupiter.api.Assertions.assertFalse(html.contains("你是不是想找（荒野亂鬥相關）："));
     }
 }

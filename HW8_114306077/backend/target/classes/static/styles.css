@@ -925,3 +925,41 @@ footer {
         padding: 24px;
     }
 }
+
+.recommend-box {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    background: #eefbff;
+}
+
+.recommend-label {
+    color: #20233f;
+    font-size: 14px;
+    font-weight: 900;
+}
+
+.recommend-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.recommend-chip {
+    padding: 5px 12px;
+    border: 2px solid #11132e;
+    border-radius: 999px;
+    color: #20233f;
+    background: #ffe34e;
+    box-shadow: 2px 2px 0 #11132e;
+    font-size: 13px;
+    font-weight: 900;
+    text-decoration: none;
+    transition: transform .12s ease, background .12s ease;
+}
+
+.recommend-chip:hover {
+    background: #73e5f5;
+    transform: translateY(-1px);
+}

@@ -110,6 +110,16 @@
         <div class="notice error" th:if="${error}" th:text="${error}"></div>
         <div class="notice" th:if="${expandedSearchNotice}"
              th:text="|「${query}」並非標準英雄或模式名稱，以下為您找出與《荒野亂鬥》最相關的延伸結果：|"></div>
+        <div class="notice recommend-box"
+             th:if="${recommendedKeywords != null and !#lists.isEmpty(recommendedKeywords)}">
+            <span class="recommend-label">🎯 你是不是想找（荒野亂鬥相關）：</span>
+            <div class="recommend-links">
+                <a class="recommend-chip"
+                   th:each="kw : ${recommendedKeywords}"
+                   th:href="@{/(query=${kw})}"
+                   th:text="${kw}"></a>
+            </div>
+        </div>
         <div class="notice" th:if="${searched and #lists.isEmpty(results)}">
             尚無可顯示的資料，換個關鍵字再試一次！
         </div>
@@ -161,18 +171,11 @@
     </section>
 
     <dialog id="challengeCelebration" class="challenge-celebration"
-            aria-labelledby="challengeTitle"
+            aria-label="小丑表情動畫"
             th:if="${isOutOfDomain and searched and !#lists.isEmpty(results)}">
         <div class="challenge-card">
-            <span id="challengeTitle" class="challenge-label">CHALLENGE CLEARED!</span>
             <img class="challenge-clown" th:src="@{/brawl-stars-clown.gif}"
                  alt="小丑表情動畫">
-            <p class="challenge-bubble">神操作，漂亮！</p>
-            <form method="dialog">
-                <button class="ready-button challenge-close" type="submit">
-                    <span>關閉</span>
-                </button>
-            </form>
         </div>
     </dialog>
 
@@ -198,11 +201,9 @@
     const challengeDialog = document.getElementById("challengeCelebration");
 
     if (searchForm && loadingOverlay) {
-        searchForm.addEventListener("submit", (event) => {
-            event.preventDefault();
+        searchForm.addEventListener("submit", () => {
             loadingOverlay.hidden = false;
             loadingOverlay.setAttribute("aria-hidden", "false");
-            window.setTimeout(() => searchForm.submit(), 1200);
         });
     }
 
@@ -217,6 +218,16 @@
 
     if (challengeDialog && !challengeDialog.open) {
         challengeDialog.showModal();
+        challengeDialog.addEventListener("click", (event) => {
+            if (event.target === challengeDialog) {
+                challengeDialog.close();
+            }
+        });
+        window.setTimeout(() => {
+            if (challengeDialog.open) {
+                challengeDialog.close();
+            }
+        }, 2500);
     }
 </script>
 </body>

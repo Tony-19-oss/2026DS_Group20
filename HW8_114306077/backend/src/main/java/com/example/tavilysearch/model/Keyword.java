@@ -17,8 +17,13 @@ public class Keyword {
         this.bodyCount = bodyCount;
     }
 
+    private static final int LINEAR_BODY_LIMIT = 5;
+
     public double getScore() {
-        return (titleCount * 3.0 + bodyCount * 1.0) * weight;
+        double effectiveBodyCount = bodyCount <= LINEAR_BODY_LIMIT
+                ? bodyCount
+                : LINEAR_BODY_LIMIT + Math.log1p(bodyCount - LINEAR_BODY_LIMIT);
+        return (titleCount * 3.0 + effectiveBodyCount) * weight;
     }
 
     public String getName() {

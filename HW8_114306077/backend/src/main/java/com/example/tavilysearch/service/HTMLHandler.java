@@ -13,6 +13,10 @@ import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.regex.Pattern;
 
 import org.jsoup.Connection;
@@ -33,7 +37,14 @@ import com.example.tavilysearch.util.TargetEntityMatcher;
 public class HTMLHandler {
 
     private static final Logger logger = LoggerFactory.getLogger(HTMLHandler.class);
-    private static final int TIMEOUT_MILLIS = 4_000;
+    private static final int TIMEOUT_MILLIS = 3_000;
+    private static final ExecutorService SEARCH_EXECUTOR = Executors.newFixedThreadPool(
+            4,
+            runnable -> {
+                Thread thread = new Thread(runnable, "tavily-search-worker");
+                thread.setDaemon(true);
+                return thread;
+            });
     private static final String CHROME_USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                     + "AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -103,16 +114,26 @@ public class HTMLHandler {
     public List<SearchResult> search(String query, String afterDate) {
         String themedQuery = appendSeasonThemes(query, afterDate);
         String filteredQuery = applyVersionFilter(themedQuery, afterDate);
-        List<SearchResult> results = tavilySearchService.search(filteredQuery);
         String supplementaryQuery = buildSupplementaryQuery(query, afterDate);
-        List<SearchResult> supplementaryResults = List.of();
-        try {
-            supplementaryResults =
-                    tavilySearchService.searchSupplementary(supplementaryQuery, 5);
-        } catch (SearchException exception) {
-            logger.warn("Supplementary site search failed; continuing with available results",
-                    exception);
-        }
+
+        CompletableFuture<List<SearchResult>> primaryFuture = CompletableFuture.supplyAsync(
+                () -> tavilySearchService.search(filteredQuery),
+                SEARCH_EXECUTOR);
+        CompletableFuture<List<SearchResult>> supplementaryFuture = CompletableFuture.supplyAsync(
+                () -> {
+                    try {
+                        return tavilySearchService.searchSupplementary(supplementaryQuery, 5);
+                    } catch (SearchException exception) {
+                        logger.warn(
+                                "Supplementary site search failed; continuing with available results",
+                                exception);
+                        return List.of();
+                    }
+                },
+                SEARCH_EXECUTOR);
+
+        List<SearchResult> results = unwrapFuture(primaryFuture);
+        List<SearchResult> supplementaryResults = unwrapFuture(supplementaryFuture);
         LinkedHashMap<String, SearchResult> merged = new LinkedHashMap<>();
         results.forEach(result -> merged.putIfAbsent(normalizeResultUrl(result.url()), result));
         supplementaryResults.forEach(result ->
@@ -235,12 +256,24 @@ public class HTMLHandler {
         return url == null ? "" : url.trim().toLowerCase(Locale.ROOT);
     }
 
+    private <T> T unwrapFuture(CompletableFuture<T> future) {
+        try {
+            return future.join();
+        } catch (CompletionException exception) {
+            Throwable cause = exception.getCause();
+            if (cause instanceof RuntimeException runtimeException) {
+                throw runtimeException;
+            }
+            throw new IllegalStateException("Search task failed", cause);
+        }
+    }
+
     public String getHTML(String url) {
         URI initialUri = parseHttpUri(url);
         try {
             return fetchHtml(initialUri);
         } catch (IOException exception) {
-            return getTavilySummary(url, exception);
+            throw new IllegalStateException("Unable to fetch the page: " + url, exception);
         }
     }
 
@@ -284,7 +317,7 @@ public class HTMLHandler {
         }
         Document document = Jsoup.parse(html);
         String title = document.title();
-        String body = document.body() == null ? "" : document.body().text();
+        String body = extractCleanBodyText(document);
         for (Keyword keyword : keywords) {
             if (keyword != null && keyword.getName() != null && !keyword.getName().isEmpty()) {
                 keyword.setTitleCount(countOccurrences(title, keyword.getName()));
@@ -307,9 +340,7 @@ public class HTMLHandler {
         }
         Document document = Jsoup.parse(html);
         String title = document.title().toLowerCase(Locale.ROOT);
-        String body = document.body() == null
-                ? ""
-                : document.body().text().toLowerCase(Locale.ROOT);
+        String body = extractCleanBodyText(document).toLowerCase(Locale.ROOT);
         String searchableText = title + "\n" + body;
 
         int categoryCount = 0;
@@ -319,8 +350,8 @@ public class HTMLHandler {
         categoryCount += categoryMatched(searchableText, "排位", "Ranked") ? 1 : 0;
         categoryCount += categoryMatched(searchableText, "連招", "Combo") ? 1 : 0;
 
-        boolean commercialNoise = categoryMatched(searchableText, "代儲")
-                || categoryMatched(searchableText, "帳號")
+        boolean commercialNoise = categoryMatched(searchableText, "代儲", "代練")
+                || categoryMatched(searchableText, "賣帳號", "買帳號", "帳號交易")
                 || categoryMatched(searchableText, "禮包碼");
         double seasonRelevanceBonus = calculateSeasonRelevanceBonus(
                 searchableText, html, afterDate);
@@ -469,17 +500,33 @@ public class HTMLHandler {
         return 1.0;
     }
 
+    private static final String SIMPLIFIED_INDICATORS =
+            "国体战装级号点击线阵选这个来为发经说关联动乱斗";
+
     private boolean containsTraditionalChinese(String text) {
-        if (text == null) {
+        if (text == null || text.isBlank()) {
             return false;
         }
-        for (char character : text.toCharArray()) {
-            String value = Character.toString(character);
-            if ("繁體中文繁".contains(value)) {
-                return true;
+        boolean hasHan = text.codePoints().anyMatch(codePoint ->
+                Character.UnicodeScript.of(codePoint) == Character.UnicodeScript.HAN);
+        if (!hasHan) {
+            return false;
+        }
+        for (int index = 0; index < text.length(); index++) {
+            if (SIMPLIFIED_INDICATORS.indexOf(text.charAt(index)) >= 0) {
+                return false;
             }
         }
-        return text.matches(".*[繁中台灣攻略雪莉寶石排位星徽配件].*");
+        return true;
+    }
+
+    private String extractCleanBodyText(Document document) {
+        if (document.body() == null) {
+            return "";
+        }
+        Document cleaned = document.clone();
+        cleaned.select("script, style, nav, footer, aside, noscript").remove();
+        return cleaned.body() == null ? "" : cleaned.body().text();
     }
 
     private boolean categoryMatched(String text, String... terms) {
@@ -535,26 +582,6 @@ public class HTMLHandler {
             return response.body();
         }
         throw new IOException("The page exceeded the redirect limit");
-    }
-
-    private String getTavilySummary(String url, IOException fetchException) {
-        try {
-            List<SearchResult> results = tavilySearchService.search(url);
-            return results.stream()
-                    .filter(result -> result.content() != null && !result.content().isBlank())
-                    .sorted(Comparator.comparing((SearchResult result) ->
-                            !sameUrl(result.url(), url)))
-                    .map(SearchResult::content)
-                    .findFirst()
-                    .orElseThrow(() -> new IllegalStateException(
-                            "Unable to fetch the page and Tavily returned no summary for " + url,
-                            fetchException));
-        } catch (SearchException exception) {
-            IllegalStateException failure = new IllegalStateException(
-                    "Unable to fetch the page and Tavily fallback failed for " + url, exception);
-            failure.addSuppressed(fetchException);
-            throw failure;
-        }
     }
 
     private URI parseHttpUri(String url) {
@@ -628,10 +655,6 @@ public class HTMLHandler {
                 && Objects.equals(first.getQuery(), second.getQuery());
     }
 
-    private boolean sameUrl(String first, String second) {
-        return first != null && second != null && first.equalsIgnoreCase(second);
-    }
-
     private int sourcePriority(String url) {
         if (url == null) {
             return PRIORITY_SOURCES.size();
@@ -661,14 +684,6 @@ public class HTMLHandler {
     }
 
     private int countOccurrences(String text, String keyword) {
-        String normalizedText = text.toLowerCase(Locale.ROOT);
-        String normalizedKeyword = keyword.toLowerCase(Locale.ROOT);
-        int count = 0;
-        int index = 0;
-        while ((index = normalizedText.indexOf(normalizedKeyword, index)) >= 0) {
-            count++;
-            index += normalizedKeyword.length();
-        }
-        return count;
+        return TargetEntityMatcher.countOccurrences(text, List.of(keyword));
     }
 }

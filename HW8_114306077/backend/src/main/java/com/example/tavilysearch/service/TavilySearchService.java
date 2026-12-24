@@ -19,6 +19,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
@@ -49,7 +50,14 @@ public class TavilySearchService {
         KEYWORD_MAPPINGS.put("brawl stars", List.of("荒野亂鬥"));
     }
 
-    private final RestTemplate restTemplate = new RestTemplate();
+    private final RestTemplate restTemplate = createRestTemplate();
+
+    private static RestTemplate createRestTemplate() {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(5_000);
+        factory.setReadTimeout(10_000);
+        return new RestTemplate(factory);
+    }
 
     @Value("${tavily.enabled:false}")
     private boolean enabled;
@@ -311,11 +319,24 @@ public class TavilySearchService {
         return score;
     }
 
+    private static final String SIMPLIFIED_INDICATORS =
+            "国体战装级号点击线阵选这个来为发经说关联动乱斗";
+
     private static boolean containsTraditionalChineseTitle(String title) {
-        if (title == null) {
+        if (title == null || title.isBlank()) {
             return false;
         }
-        return title.matches(".*[繁中台灣雪莉寶石排位星徽配件極限威能連招].*");
+        boolean hasHan = title.codePoints().anyMatch(codePoint ->
+                Character.UnicodeScript.of(codePoint) == Character.UnicodeScript.HAN);
+        if (!hasHan) {
+            return false;
+        }
+        for (int index = 0; index < title.length(); index++) {
+            if (SIMPLIFIED_INDICATORS.indexOf(title.charAt(index)) >= 0) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static int countOccurrences(String text, String term) {
